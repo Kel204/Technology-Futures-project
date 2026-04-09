@@ -1,0 +1,65 @@
+import RPi.GPIO as GPIO
+import time
+
+# --- CONFIGURATION ---
+# GPIO Pin Numbers (Physical Pin numbers in comments)
+LED_YELLOW = 17   # Pin 11 (Status)
+LED_BLUE = 27     # Pin 13 (Reminder)
+BUTTON_PIN = 22   # Pin 15 (Acknowledge)
+
+# --- SIMULATION SETTINGS ---
+# Change this number to test different scenarios (e.g., 35 for "Too Hot")
+FAKE_TEMP = 22.5 
+
+# --- SETUP ---
+GPIO.setmode(GPIO.BCM)
+GPIO.setwarnings(False)
+GPIO.setup(LED_YELLOW, GPIO.OUT)
+GPIO.setup(LED_BLUE, GPIO.OUT)
+GPIO.setup(BUTTON_PIN, GPIO.IN, pull_up_down=GPIO.PUD_UP)
+
+def get_simulated_temp():
+    """Returns the faked temperature value."""
+    return FAKE_TEMP
+
+def main():
+    print("Pill-Pal System Started (Simulation Mode)")
+    print("Press Ctrl+C to stop.")
+    
+    try:
+        while True:
+            temp = get_simulated_temp()
+            
+            # 1. Temperature Check Logic
+            if temp > 30.0:
+                print(f"ALERT: Too Hot! Temp: {temp}°C")
+                GPIO.output(LED_YELLOW, GPIO.HIGH) # Warning light on
+            else:
+                print(f"Temp OK: {temp}°C")
+                GPIO.output(LED_YELLOW, GPIO.LOW)
+
+            # 2. Pill Timer Simulation (Every 10 seconds for demo purposes)
+            print("Checking pill schedule...")
+            # For a demo, we'll pretend it's time for pills
+            print("TIME FOR PILLS! (Blue LED On)")
+            GPIO.output(LED_BLUE, GPIO.HIGH)
+
+            # 3. Wait for Button Press
+            print("Waiting for acknowledgement button...")
+            while GPIO.input(BUTTON_PIN) == GPIO.HIGH:
+                time.sleep(0.1)  # Wait for user to press button
+            
+            print("Pills taken! Acknowledged.")
+            GPIO.output(LED_BLUE, GPIO.LOW)
+            
+            # Wait before the next check
+            print("Next check in 10 seconds...")
+            time.sleep(10)
+
+    except KeyboardInterrupt:
+        print("\nStopping Pill-Pal...")
+    finally:
+        GPIO.cleanup()
+
+if __name__ == "__main__":
+    main()
