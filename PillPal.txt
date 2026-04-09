@@ -1,0 +1,158 @@
+#!/usr/bin/env python
+
+# --------------------------------------------
+# Pill-Pal: Simple Medication Reminder System
+# --------------------------------------------
+
+import RPi.GPIO as GPIO
+import time
+import os
+import glob
+import cv2
+from datetime import datetime
+
+# --- Pin Setup ---
+YELLOW_LED = 11   # Day tablets
+BLUE_LED   = 13   # Night tablets
+BUTTON_PIN = 15   # Button for confirmation
+
+# --- Settings ---
+TEMP_LIMIT = 77.0     # Max safe temperature (F)
+DAY_START  = 8        # 8 AM
+NIGHT_START = 20      # 8 PM
+
+
+# --- Start Message ---
+def show_start_message():
+    print("======================================")
+    print("  Pill-Pal System Running")
+    print("======================================")
+    print("Monitoring temperature and schedule...")
+    print("Press Ctrl+C to stop.\n")
+
+
+# --- Setup Hardware ---
+def setup():
+    GPIO.setmode(GPIO.BOARD)
+    
+    GPIO.setup(YELLOW_LED, GPIO.OUT)
+    GPIO.setup(BLUE_LED, GPIO.OUT)
+    GPIO.setup(BUTTON_PIN, GPIO.IN, pull_up_down=GPIO.PUD_UP)
+
+    # Enable temperature sensor
+    os.system('modprobe w1-gpio')
+    os.system('modprobe w1-therm')
+
+    # Create folder for images
+    if not os.path.exists("pill_logs"):
+        os.makedirs("pill_logs")
+
+
+# --- Read Temperature ---
+def get_temperature():
+    try:
+        base_dir = '/sys/bus/w1/devices/'
+        device = glob.glob(base_dir + '28*')[0]
+        file_path = device + '/w1_slave'
+
+        with open(file_path, 'r') as f:
+            lines = f.readlines()
+
+        if lines[0].strip().endswith("YES"):
+            temp_data = lines[1].split("t=")[-1]
+            temp_c = float(temp_data) / 1000.0
+            temp_f = (temp_c * 1.8) + 32
+            return temp_f
+    except:
+        return None
+
+
+# --- Take Photo ---
+def take_photo():
+    print("[CAMERA] Taking photo...")
+
+    cam = cv2.VideoCapture(0)
+    success, image = cam.read()
+
+    if success:
+        timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        filename = f"pill_logs/photo_{timestamp}.jpg"
+        cv2.imwrite(filename, image)
+        print(f"[CAMERA] Saved: {filename}")
+    else:
+        print("[CAMERA] Failed to capture image.")
+
+    cam.release()
+
+
+# --- Main Loop ---
+def run():
+    while True:
+        now = datetime.now()
+        current_hour = now.hour
+        temp = get_temperature()
+
+        # --- Day or Night Mode ---
+        if DAY_START <= current_hour < NIGHT_START:
+            GPIO.output(YELLOW_LED, GPIO.HIGH)
+            GPIO.output(BLUE_LED, GPIO.LOW)
+            mode = "DAY (Yellow LED)"
+            active_led = YELLOW_LED
+        else:
+            GPIO.output(YELLOW_LED, GPIO.LOW)
+            GPIO.output(BLUE_LED, GPIO.HIGH)
+            mode = "NIGHT (Blue LED)"
+            active_led = BLUE_LED
+
+        # --- Temperature Warning ---
+        if temp and temp > TEMP_LIMIT:
+            print(f"WARNING: High Temperature ({temp:.1f}F)")
+
+            # Blink active LED
+            for _ in range(3):
+                GPIO.output(active_led, GPIO.LOW)
+                time.sleep(0.1)
+                GPIO.output(active_led, GPIO.HIGH)
+                time.sleep(0.1)
+
+        # --- Button Press ---
+        if GPIO.input(BUTTON_PIN) == GPIO.LOW:
+            print(f"[{now.strftime('%H:%M:%S')}] Button Pressed")
+
+            take_photo()
+
+            # Flash both LEDs to confirm
+            for _ in range(5):
+                GPIO.output(YELLOW_LED, GPIO.HIGH)
+                GPIO.output(BLUE_LED, GPIO.HIGH)
+                time.sleep(0.05)
+                GPIO.output(YELLOW_LED, GPIO.LOW)
+                GPIO.output(BLUE_LED, GPIO.LOW)
+                time.sleep(0.05)
+
+            time.sleep(1)  # Prevent double press
+
+        # --- Display Info ---
+        temp_text = f"{temp:.1f}F" if temp else "N/A"
+        print(f"Time: {now.strftime('%H:%M:%S')} | Temp: {temp_text} | Mode: {mode}", end="\r")
+
+        time.sleep(0.5)
+
+
+# --- Cleanup ---
+def cleanup():
+    print("\nShutting down...")
+    GPIO.output(YELLOW_LED, GPIO.LOW)
+    GPIO.output(BLUE_LED, GPIO.LOW)
+    GPIO.cleanup()
+
+
+# --- Run Program ---
+if __name__ == "__main__":
+    setup()
+    show_start_message()
+
+    try:
+        run()
+    except KeyboardInterrupt:
+        cleanup()
