@@ -1,0 +1,117 @@
+import RPi.GPIO as GPIO
+import time
+import os
+import glob
+from datetime import datetime
+
+# --- 1. Configuration & Pins ---
+YELLOW_LED = 17   # Day Medication
+BLUE_LED = 27     # Night Medication
+BUTTON_PIN = 22   # Acknowledgement Button
+
+# Set these to times near your current time to test the scheduling
+MORNING_TIME = "08:00"
+EVENING_TIME = "20:00"
+
+# --- 2. GPIO Initialization ---
+GPIO.setmode(GPIO.BCM)
+GPIO.setwarnings(False)
+GPIO.setup(YELLOW_LED, GPIO.OUT)
+GPIO.setup(BLUE_LED, GPIO.OUT)
+
+# Setup Button with Internal Pull-Up (Crucial for your wiring!)
+GPIO.setup(BUTTON_PIN, GPIO.IN, pull_up_down=GPIO.PUD_UP)
+
+# --- 3. Thermal Sensor Setup (DS18B20) ---
+os.system('modprobe w1-gpio')
+os.system('modprobe w1-therm')
+BASE_DIR = '/sys/bus/w1/devices/'
+
+def get_temp_sensor_path():
+    """Locates the DS18B20 sensor folder."""
+    folders = glob.glob(BASE_DIR + '28*')
+    if folders:
+        return folders[0] + '/w1_slave'
+    return None
+
+def read_temp(file_path):
+    """Safely reads the temperature from the sensor."""
+    if not file_path:
+        return None
+    try:
+        with open(file_path, 'r') as f:
+            lines = f.readlines()
+        if "YES" not in lines[0]:
+            return None
+        temp_data = lines[1].find('t=')
+        if temp_data != -1:
+            temp_string = lines[1][temp_data+2:]
+            return float(temp_string) / 1000.0
+    except Exception:
+        return None
+    return None
+
+# --- 4. Main System Loop ---
+print("---------------------------------------")
+print("   Pill-Pal System Starting Up...      ")
+print("---------------------------------------")
+
+sensor_path = get_temp_sensor_path()
+if sensor_path:
+    print(f"SUCCESS: Thermal sensor found at {sensor_path}")
+else:
+    print("WARNING: Thermal sensor NOT found. Check wiring/resistor.")
+
+active_alert = False
+
+try:
+    while True:
+        # Get Current Time and Temp
+        now_full = datetime.now().strftime("%H:%M:%S") # HH:MM:SS
+        now_short = datetime.now().strftime("%H:%M")   # HH:MM
+        current_temp = read_temp(sensor_path)
+
+        # A. PRINT STATUS (So you know it's running)
+        temp_display = f"{current_temp:.1f}C" if current_temp else "Sensor Error"
+        print(f"[{now_full}] Temp: {temp_display} | Status: {'ALERT ACTIVE' if active_alert else 'Waiting...'}", end="\r")
+
+        # B. TEMPERATURE SAFETY MONITOR
+        if current_temp and current_temp > 25.0:
+            print(f"\n[!] WARNING: Storage temperature too high: {current_temp}C")
+
+        # C. MEDICATION SCHEDULE LOGIC
+        if now_short == MORNING_TIME and not active_alert:
+            print("\n[!] Time for Day Medication (Yellow LED)")
+            GPIO.output(YELLOW_LED, GPIO.HIGH)
+            active_alert = True
+        
+        elif now_short == EVENING_TIME and not active_alert:
+            print("\n[!] Time for Night Medication (Blue LED)")
+            GPIO.output(BLUE_LED, GPIO.HIGH)
+            active_alert = True
+
+        # D. ACKNOWLEDGEMENT BUTTON & TEST FEATURE
+        # Pressing the button turns off alerts OR triggers a test blink
+        if GPIO.input(BUTTON_PIN) == GPIO.LOW:
+            print("\n[+] Button Pressed!")
+            if active_alert:
+                print("    Medication Acknowledged. Turning off lights.")
+                GPIO.output(YELLOW_LED, GPIO.LOW)
+                GPIO.output(BLUE_LED, GPIO.LOW)
+                active_alert = False
+                time.sleep(60) # Prevent re-triggering in the same minute
+            else:
+                print("    System Check: Blinking LEDs...")
+                GPIO.output(YELLOW_LED, GPIO.HIGH)
+                GPIO.output(BLUE_LED, GPIO.HIGH)
+                time.sleep(0.5)
+                GPIO.output(YELLOW_LED, GPIO.LOW)
+                GPIO.output(BLUE_LED, GPIO.LOW)
+            
+        time.sleep(0.2) # Faster polling for a responsive button
+
+except KeyboardInterrupt:
+    print("\n\nShutting down Pill-Pal gracefully...")
+finally:
+    GPIO.cleanup() # Resets pins to safe state
+    print("Done.")
